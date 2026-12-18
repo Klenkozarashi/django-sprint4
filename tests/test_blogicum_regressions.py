@@ -147,6 +147,46 @@ def test_hidden_post_cannot_be_commented_by_outsider(client, author, post):
     assert not post.comments.exists()
 
 
+def test_author_can_toggle_post_publication(client, author, post):
+    client.force_login(author)
+    reader = Client()
+    create_url = reverse('blog:create_post')
+    profile_url = reverse('blog:profile', args=[author.username])
+    index_url = reverse('blog:index')
+    data = {
+        'title': 'Публикация с переключателем',
+        'text': post.text,
+        'category': post.category_id,
+        'pub_date': timezone.localtime(post.pub_date).strftime('%Y-%m-%dT%H:%M'),
+    }
+
+    response = client.get(create_url)
+    assert b'name="is_published"' in response.content
+    assert response.context['form']['is_published'].value() is True
+    assert client.post(create_url, data).url == profile_url
+    draft = Post.objects.get(title=data['title'], author=author)
+    detail_url = reverse('blog:post_detail', args=[draft.pk])
+    edit_url = reverse('blog:edit_post', args=[draft.pk])
+    assert draft.is_published is False
+    assert draft in client.get(profile_url).context['page_obj']
+    assert draft not in reader.get(profile_url).context['page_obj']
+    assert draft not in reader.get(index_url).context['page_obj']
+    assert reader.get(detail_url).status_code == 404
+
+    response = client.get(edit_url)
+    assert b'name="is_published"' in response.content
+    assert response.context['form']['is_published'].value() is False
+    assert client.post(edit_url, {**data, 'is_published': 'on'}).url == detail_url
+    assert reader.get(detail_url).status_code == 200
+    assert draft in reader.get(profile_url).context['page_obj']
+    assert draft in reader.get(index_url).context['page_obj']
+
+    assert client.post(edit_url, data).url == detail_url
+    assert client.get(detail_url).status_code == 200
+    assert reader.get(detail_url).status_code == 404
+    assert draft not in reader.get(index_url).context['page_obj']
+
+
 def test_scheduled_post_becomes_public(client, author, post):
     post.pub_date = timezone.now() + timedelta(days=1)
     post.save()
